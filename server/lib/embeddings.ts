@@ -1,12 +1,10 @@
-import { getWorkspaceClient } from '@databricks/appkit';
+// Modified from databricks/app-templates rag-chat: batched, multilingual model.
+import { embedMany } from 'ai';
+import { modelServing } from './model-serving';
 
-const workspaceClient = getWorkspaceClient({});
-
-export async function generateEmbedding(text: string): Promise<number[]> {
-  const endpoint = process.env.DATABRICKS_EMBEDDING_ENDPOINT || 'databricks-gte-large-en';
-  const result = await workspaceClient.servingEndpoints.query({
-    name: endpoint,
-    input: text,
-  });
-  return result.data![0].embedding!;
+export async function generateEmbeddings(texts: string[]): Promise<number[][]> {
+  const name = process.env.DATABRICKS_EMBEDDING_ENDPOINT || 'databricks-qwen3-embedding-0-6b';
+  const serving = await modelServing();
+  const { embeddings } = await embedMany({ model: serving.embedding(name), values: texts });
+  return embeddings;
 }

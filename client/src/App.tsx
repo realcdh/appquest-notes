@@ -1,7 +1,7 @@
 import { createBrowserRouter, RouterProvider } from 'react-router';
-import { ChatPage } from './pages/ChatPage';
+import { NotesPage } from './pages/NotesPage';
 
-const router = createBrowserRouter([{ path: '/', element: <ChatPage /> }]);
+const router = createBrowserRouter([{ path: '/', element: <NotesPage /> }]);
 
 export default function App() {
   return <RouterProvider router={router} />;

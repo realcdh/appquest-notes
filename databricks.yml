@@ -9,7 +9,7 @@ resources:
   apps:
     app:
       name: appquest-notes
-      description: 'Streaming RAG chat app with pgvector retrieval and Lakebase-backed chat history'
+      description: 'Markdown notes with tags and a RAG assistant on Lakebase Postgres'
       source_code_path: ./
       resources:
         - name: postgres

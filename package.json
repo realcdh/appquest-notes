@@ -30,8 +30,8 @@
   },
   "keywords": [],
   "author": "",
-  "license": "Unlicensed",
-  "description": "Streaming RAG chat app with pgvector retrieval and Lakebase-backed chat history",
+  "license": "SEE LICENSE IN LICENSE",
+  "description": "Markdown notes with tags and a RAG assistant on Lakebase Postgres",
   "dependencies": {
     "@ai-sdk/openai": "3.0.134",
     "@ai-sdk/react": "3.0.320",

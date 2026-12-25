@@ -1,12 +1,12 @@
 // diagnostics bootstrap: install crash/exception logging before any other import
 import './diagnostics';
 import { createApp, server, lakebase } from '@databricks/appkit';
-import { setupRagTables, insertDocument } from './lib/rag-store';
+import { setupRagTables } from './lib/rag-store';
 import { setupChatRoutes } from './routes/chat-routes';
 import { setupChatPersistenceRoutes } from './routes/chat-persistence-routes';
+import { setupNoteRoutes } from './routes/note-routes';
 import { setupChatTables } from './lib/chat-store';
-import { seedFromWikipedia } from './lib/seed-data';
-import { generateEmbedding } from './lib/embeddings';
+import { setupNoteTables } from './lib/notes-store';
 import { protectServer } from './security';
 
 createApp({
@@ -15,13 +15,12 @@ createApp({
     appkit.server.extend((app) => {
       app.disable('x-powered-by');
     });
+    await setupNoteTables(appkit);
     await setupRagTables(appkit);
     await setupChatTables(appkit);
+    setupNoteRoutes(appkit);
     setupChatRoutes(appkit);
     setupChatPersistenceRoutes(appkit);
-    void seedFromWikipedia(appkit, generateEmbedding, insertDocument).catch((e) =>
-      console.warn('[rag] seed failed:', (e as Error).message)
-    );
   },
 })
   .then((appkit) => protectServer(appkit.server.getServer()))

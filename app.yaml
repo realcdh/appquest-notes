@@ -3,11 +3,9 @@ env:
   - name: LAKEBASE_ENDPOINT
     valueFrom: postgres
   - name: DATABRICKS_ENDPOINT
-    value: 'databricks-gpt-5-4-mini'
+    value: 'databricks-meta-llama-3-3-70b-instruct'
   - name: DATABRICKS_EMBEDDING_ENDPOINT
-    value: 'databricks-gte-large-en'
-  - name: RAG_RESEED
-    value: 'false'
+    value: 'databricks-qwen3-embedding-0-6b'
   # AppKit enables its Remote Bridge dev tunnel on deployed apps for any app user unless this is set.
   - name: DISABLE_REMOTE_SERVING
     value: 'true'

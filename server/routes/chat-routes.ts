@@ -1,23 +1,19 @@
-import { createOpenAI } from '@ai-sdk/openai';
+// Modified from databricks/app-templates rag-chat: answers from the user's own notes.
 import { streamText, createUIMessageStream, pipeUIMessageStreamToResponse } from 'ai';
-import { Config } from '@databricks/sdk-experimental';
-import type { Application } from 'express';
 import { z } from 'zod';
-import { generateEmbedding } from '../lib/embeddings';
+import { generateEmbeddings } from '../lib/embeddings';
 import { retrieveSimilar } from '../lib/rag-store';
 import { getChatForUser, appendMessage } from '../lib/chat-store';
 import { authenticateUser } from '../lib/auth';
-
-interface AppKitWithLakebase {
-  lakebase: { query(text: string, params?: unknown[]): Promise<{ rows: Record<string, unknown>[] }> };
-  server: { extend(fn: (app: Application) => void): void };
-}
+import { modelServing } from '../lib/model-serving';
+import type { AppKitWithLakebase } from '../lib/types';
 
 interface RagSource {
   index: number;
   content: string;
   similarity: number;
-  metadata: Record<string, unknown>;
+  noteId: string;
+  title: string;
 }
 
 const MAX_HISTORY_MESSAGES = 200;
@@ -38,32 +34,8 @@ const ChatRequest = z.object({
     .min(1),
 });
 
-async function getDatabricksToken() {
-  if (process.env.DATABRICKS_TOKEN) return process.env.DATABRICKS_TOKEN;
-  const config = new Config({ profile: process.env.DATABRICKS_CONFIG_PROFILE || 'DEFAULT' });
-  await config.ensureResolved();
-  const headers = new Headers();
-  await config.authenticate(headers);
-  const authHeader = headers.get('Authorization');
-  if (!authHeader) throw new Error('Failed to get Databricks token. Check your CLI profile or set DATABRICKS_TOKEN.');
-  return authHeader.replace('Bearer ', '');
-}
-
-function gatewayBaseUrl(): string {
-  // Derive the AI Gateway domain from the workspace host so it resolves on every
-  // environment instead of hardcoding the prod suffix. DATABRICKS_HOST is the bare
-  // hostname in the Apps runtime; drop its first label and reuse the rest, e.g.
-  // e2-dogfood.staging.cloud.databricks.com -> ai-gateway.staging.cloud.databricks.com.
-  const workspaceId = process.env.DATABRICKS_WORKSPACE_ID;
-  if (!workspaceId) {
-    throw new Error(
-      'DATABRICKS_WORKSPACE_ID is not set — add it to .env for local dev (it is auto-injected on deploy).'
-    );
-  }
-  const host = process.env.DATABRICKS_HOST?.replace(/^https?:\/\//, '').replace(/\/$/, '');
-  const suffix = host?.split('.').slice(1).join('.') || 'cloud.databricks.com';
-  return `https://${workspaceId}.ai-gateway.${suffix}/mlflow/v1`;
-}
+const SYSTEM_PROMPT = `You are the assistant of a personal notes app. Answer only from the numbered notes below and cite them like [1].
+If the notes do not contain the answer, say so. Answer in the language of the question.`;
 
 export function setupChatRoutes(appkit: AppKitWithLakebase) {
   appkit.server.extend((app) => {
@@ -108,37 +80,24 @@ export function setupChatRoutes(appkit: AppKitWithLakebase) {
           await appendMessage(appkit, { chatId, userId, role: 'user', content: lastUserMsg.content });
         }
 
-        // Single retrieval pass, reused for both the system prompt and the
-        // UI stream that the client renders as "Retrieved context".
+        // Single retrieval pass, reused for the system prompt and the sources shown in the UI.
         let sources: RagSource[] = [];
-        let contextPrefix = '';
         if (lastUserMsg) {
-          const embedding = await generateEmbedding(lastUserMsg.content);
-          const similar = await retrieveSimilar(appkit, embedding, 5);
-          sources = similar.map((d: Record<string, unknown>, i: number) => ({
+          const [embedding] = await generateEmbeddings([lastUserMsg.content]);
+          const similar = await retrieveSimilar(appkit, userId, embedding, 5);
+          sources = similar.map((d, i) => ({
             index: i + 1,
-            content: d.content as string,
-            similarity: d.similarity as number,
-            metadata: d.metadata as Record<string, unknown>,
+            content: d.content,
+            similarity: d.similarity,
+            noteId: d.note_id,
+            title: d.title,
           }));
-          if (similar.length > 0) {
-            contextPrefix =
-              'Use the following context to inform your answer. If not relevant, say so.\n\n' +
-              similar.map((d: Record<string, unknown>, i: number) => `[${i + 1}] ${d.content}`).join('\n\n');
-          }
         }
+        const context = sources.map((d) => `[${d.index}] ${d.content}`).join('\n\n') || '(no notes yet)';
+        const system = `${SYSTEM_PROMPT}\n\n${context}`;
 
-        const augmented = [
-          ...(contextPrefix ? [{ role: 'system' as const, content: contextPrefix }] : []),
-          ...coreMessages,
-        ];
-
-        const token = await getDatabricksToken();
-        const endpoint = process.env.DATABRICKS_ENDPOINT || 'databricks-gpt-5-4-mini';
-        const databricks = createOpenAI({
-          baseURL: gatewayBaseUrl(),
-          apiKey: token,
-        });
+        const endpoint = process.env.DATABRICKS_ENDPOINT || 'databricks-meta-llama-3-3-70b-instruct';
+        const serving = await modelServing();
 
         const stream = createUIMessageStream({
           execute: ({ writer }) => {
@@ -146,8 +105,9 @@ export function setupChatRoutes(appkit: AppKitWithLakebase) {
               writer.write({ type: 'data-sources', data: sources, transient: false });
             }
             const result = streamText({
-              model: databricks.chat(endpoint),
-              messages: augmented,
+              model: serving.chat(endpoint),
+              system,
+              messages: coreMessages,
               maxOutputTokens: 1000,
               onFinish: async ({ text }) => {
                 await appendMessage(appkit, { chatId, userId, role: 'assistant', content: text });
@@ -157,7 +117,7 @@ export function setupChatRoutes(appkit: AppKitWithLakebase) {
           },
         });
 
-        pipeUIMessageStreamToResponse({ stream, response: res });
+        void pipeUIMessageStreamToResponse({ stream, response: res });
       } catch (err) {
         console.error('[chat]', (err as Error).message);
         if (!res.headersSent) res.status(502).json({ error: 'Chat request failed' });
